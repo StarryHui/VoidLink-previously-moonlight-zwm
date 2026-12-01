@@ -1,0 +1,56 @@
+name: Build VoidLink Unsigned IPA
+
+on:
+  workflow_dispatch: # 允许在网页端手动点击运行
+
+jobs:
+  build:
+    runs-on: macos-latest # 使用 GitHub 提供的最新 macOS 环境
+
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive # 必须拉取子模块（moonlight-common-c 等依赖）
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+
+      - name: Check Xcode Project & Schemes
+        id: inspect
+        run: |
+          # 自动识别项目文件（.xcworkspace 或 .xcodeproj）
+          if ls *.xcworkspace 1> /dev/null 2>&1; then
+            PROJECT_FLAG="-workspace $(ls *.xcworkspace | head -n 1)"
+          else
+            PROJECT_FLAG="-project $(ls *.xcodeproj | head -n 1)"
+          fi
+          echo "PROJECT_FLAG=$PROJECT_FLAG" >> $GITHUB_ENV
+          xcodebuild -list $PROJECT_FLAG
+
+      - name: Build Unsigned .app
+        run: |
+          # 如果下面报错提示找不到 scheme，请把 -scheme "Moonlight" 改成上一步日志里打印出来的实际名字（比如 VoidLink）
+          xcodebuild clean build \
+            $PROJECT_FLAG \
+            -scheme "Moonlight" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            CONFIGURATION_BUILD_DIR="$PWD/build_output" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package into IPA
+        run: |
+          mkdir -p Payload
+          # 将编译出的 .app 放入 Payload 文件夹并压缩成 .ipa
+          cp -r build_output/*.app Payload/
+          zip -r -y VoidLink-unsigned.ipa Payload
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoidLink-IPA
+          path: VoidLink-unsigned.ipa
