@@ -25,33 +25,35 @@ jobs:
             pod install
           fi
 
-      - name: Locate Xcode Project & Auto-detect Scheme
+      - name: Locate Main Xcode Project & Scheme
         run: |
-          WORKSPACE=$(find . -maxdepth 3 -name "*.xcworkspace" ! -path "*.xcodeproj/*" | head -n 1)
-          PROJECT=$(find . -maxdepth 3 -name "*.xcodeproj" | head -n 1)
+          # 排除子模块 moonlight-common，直接定位主 App 工程
+          WORKSPACE=$(find . -maxdepth 3 -name "*.xcworkspace" ! -path "*.xcodeproj/*" ! -iname "*moonlight-common*" | head -n 1)
+          PROJECT=$(find . -maxdepth 3 -name "*.xcodeproj" ! -iname "*moonlight-common*" | head -n 1)
 
           if [ -n "$WORKSPACE" ]; then
             PROJECT_FLAG="-workspace $WORKSPACE"
           elif [ -n "$PROJECT" ]; then
             PROJECT_FLAG="-project $PROJECT"
           else
-            echo "No project found"
+            echo "Listing all projects:"
+            find . -maxdepth 3 -name "*.xcodeproj"
             exit 1
           fi
 
+          echo "Using Main Project: $PROJECT_FLAG"
           echo "PROJECT_FLAG=$PROJECT_FLAG" >> $GITHUB_ENV
           xcodebuild -list $PROJECT_FLAG
 
-          # 优先匹配包含 VoidLink 或 Moonlight 的主 App Scheme
+          # 提取主 App 的 Scheme
           SCHEME=$(xcodebuild -list -json $PROJECT_FLAG | python3 -c "
           import sys, json
           data = json.load(sys.stdin)
           schemes = data.get('workspace', data.get('project', {})).get('schemes', [])
-          valid = [s for s in schemes if not s.startswith('Pods') and 'Test' not in s]
-          preferred = [s for s in valid if 'VoidLink' in s or 'Moonlight' in s]
-          print(preferred[0] if preferred else (valid[0] if valid else ''))
+          valid = [s for s in schemes if not s.startswith('Pods') and 'Test' not in s and 'common' not in s.lower()]
+          print(valid[0] if valid else '')
           ")
-          echo "Selected Scheme: $SCHEME"
+          echo "Selected Main Scheme: $SCHEME"
           echo "SCHEME=$SCHEME" >> $GITHUB_ENV
 
       - name: Build Unsigned .app
@@ -70,11 +72,10 @@ jobs:
       - name: Package into IPA
         run: |
           mkdir -p Payload
-          # 在 DerivedData 中精准查找生成的 .app 产物
-          APP_PATH=$(find "$PWD/DerivedData" -name "*.app" -type d | head -n 1)
+          APP_PATH=$(find "$PWD/DerivedData/Build/Products" -name "*.app" -type d | head -n 1)
           if [ -z "$APP_PATH" ]; then
-            echo "Error: Still no .app found! Listing DerivedData:"
-            find "$PWD/DerivedData" -maxdepth 4
+            echo "Error: Still no .app found!"
+            find "$PWD/DerivedData/Build/Products"
             exit 1
           fi
           echo "Found .app at: $APP_PATH"
