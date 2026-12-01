@@ -8,9 +8,11 @@ jobs:
     runs-on: macos-latest
 
     steps:
-      - name: Checkout repository with submodules
+      - name: Checkout upstream Integration branch
         uses: actions/checkout@v4
         with:
+          repository: The-Fried-Fish/VoidLink-previously-moonlight-zwm
+          ref: Integration
           submodules: recursive
 
       - name: Select Xcode
@@ -27,7 +29,6 @@ jobs:
 
       - name: Locate Main Xcode Project & Scheme
         run: |
-          # 排除子模块 moonlight-common，直接定位主 App 工程
           WORKSPACE=$(find . -maxdepth 3 -name "*.xcworkspace" ! -path "*.xcodeproj/*" ! -iname "*moonlight-common*" | head -n 1)
           PROJECT=$(find . -maxdepth 3 -name "*.xcodeproj" ! -iname "*moonlight-common*" | head -n 1)
 
@@ -45,12 +46,11 @@ jobs:
           echo "PROJECT_FLAG=$PROJECT_FLAG" >> $GITHUB_ENV
           xcodebuild -list $PROJECT_FLAG
 
-          # 提取主 App 的 Scheme
           SCHEME=$(xcodebuild -list -json $PROJECT_FLAG | python3 -c "
           import sys, json
           data = json.load(sys.stdin)
           schemes = data.get('workspace', data.get('project', {})).get('schemes', [])
-          valid = [s for s in schemes if not s.startswith('Pods') and 'Test' not in s and 'common' not in s.lower()]
+          valid = [s for s in schemes if not s.startswith('Pods') and 'Test' not in s and 'common' not in s.lower() and 'tvos' not in s.lower()]
           print(valid[0] if valid else '')
           ")
           echo "Selected Main Scheme: $SCHEME"
