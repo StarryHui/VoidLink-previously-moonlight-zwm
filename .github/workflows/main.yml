@@ -23,41 +23,35 @@ jobs:
             echo "Found Podfile at: $PODFILE"
             cd "$(dirname "$PODFILE")"
             pod install
-          else
-            echo "No Podfile found, skipping pod install."
           fi
 
       - name: Locate Xcode Project & Auto-detect Scheme
         run: |
-          # 递归查找 .xcworkspace（排除 project.xcworkspace）或 .xcodeproj
           WORKSPACE=$(find . -maxdepth 3 -name "*.xcworkspace" ! -path "*.xcodeproj/*" | head -n 1)
           PROJECT=$(find . -maxdepth 3 -name "*.xcodeproj" | head -n 1)
 
           if [ -n "$WORKSPACE" ]; then
             PROJECT_FLAG="-workspace $WORKSPACE"
-            TARGET_FILE="$WORKSPACE"
           elif [ -n "$PROJECT" ]; then
             PROJECT_FLAG="-project $PROJECT"
-            TARGET_FILE="$PROJECT"
           else
-            echo "Error: Could not find any .xcworkspace or .xcodeproj!"
-            find . -maxdepth 3
+            echo "No project found"
             exit 1
           fi
 
-          echo "Using: $PROJECT_FLAG"
           echo "PROJECT_FLAG=$PROJECT_FLAG" >> $GITHUB_ENV
-
-          # 打印列表并自动提取第一个可用的 Scheme（排除 Pods）
           xcodebuild -list $PROJECT_FLAG
+
+          # 优先匹配包含 VoidLink 或 Moonlight 的主 App Scheme
           SCHEME=$(xcodebuild -list -json $PROJECT_FLAG | python3 -c "
           import sys, json
           data = json.load(sys.stdin)
           schemes = data.get('workspace', data.get('project', {})).get('schemes', [])
-          valid = [s for s in schemes if not s.startswith('Pods')]
-          print(valid[0] if valid else '')
+          valid = [s for s in schemes if not s.startswith('Pods') and 'Test' not in s]
+          preferred = [s for s in valid if 'VoidLink' in s or 'Moonlight' in s]
+          print(preferred[0] if preferred else (valid[0] if valid else ''))
           ")
-          echo "Detected Scheme: $SCHEME"
+          echo "Selected Scheme: $SCHEME"
           echo "SCHEME=$SCHEME" >> $GITHUB_ENV
 
       - name: Build Unsigned .app
@@ -68,7 +62,7 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
-            CONFIGURATION_BUILD_DIR="$PWD/build_output" \
+            -derivedDataPath "$PWD/DerivedData" \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO
@@ -76,7 +70,15 @@ jobs:
       - name: Package into IPA
         run: |
           mkdir -p Payload
-          cp -r build_output/*.app Payload/
+          # 在 DerivedData 中精准查找生成的 .app 产物
+          APP_PATH=$(find "$PWD/DerivedData" -name "*.app" -type d | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "Error: Still no .app found! Listing DerivedData:"
+            find "$PWD/DerivedData" -maxdepth 4
+            exit 1
+          fi
+          echo "Found .app at: $APP_PATH"
+          cp -r "$APP_PATH" Payload/
           zip -r -y VoidLink-unsigned.ipa Payload
 
       - name: Upload IPA Artifact
